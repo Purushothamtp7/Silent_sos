@@ -14,6 +14,7 @@ from .forms import TrustedContactForm
 from .utils import send_sos_email, send_sos_sms
 import os
 import requests
+import json
 
 # User Registration
 def register_user(request):
@@ -95,15 +96,31 @@ def sos_trigger(request):
 @csrf_exempt
 def send_sos(request):
     if request.method == 'POST':
-        username = request.POST.get('username')
-        message = request.POST.get('message', 'Silent SOS Triggered')
+        # Support both form-encoded and JSON request bodies
+        if request.content_type and 'application/json' in request.content_type:
+            try:
+                data = json.loads(request.body.decode())
+            except Exception:
+                return JsonResponse({'error': 'Invalid JSON'}, status=400)
+        else:
+            data = request.POST
+
+        username = data.get('username')
+        message = data.get('message', 'Silent SOS Triggered')
+
+        # latitude/longitude might be strings or numbers in JSON
+        lat_raw = data.get('latitude', '')
+        lon_raw = data.get('longitude', '')
 
         try:
-            latitude = float(request.POST.get('latitude', '').strip())
-            longitude = float(request.POST.get('longitude', '').strip())
-        except ValueError:
+            latitude = None if lat_raw in (None, '') else float(str(lat_raw).strip())
+            longitude = None if lon_raw in (None, '') else float(str(lon_raw).strip())
+        except (ValueError, TypeError):
             latitude = None
             longitude = None
+
+        if not username:
+            return JsonResponse({'error': 'Missing username'}, status=400)
 
         try:
             user = User.objects.get(username=username)
@@ -130,7 +147,17 @@ def send_sos(request):
 
             return JsonResponse({'status': 'SOS alert sent successfully'})
 
-        return JsonResponse({'error': 'Invalid location data'}, status=400)
+        # Provide diagnostic info to help callers debug malformed requests
+        return JsonResponse({
+            'error': 'Invalid location data',
+            'received': {
+                'content_type': request.content_type,
+                'latitude': lat_raw,
+                'longitude': lon_raw,
+                'latitude_type': type(lat_raw).__name__,
+                'longitude_type': type(lon_raw).__name__,
+            }
+        }, status=400)
 
     return JsonResponse({'error': 'Invalid request method'}, status=400)
 
